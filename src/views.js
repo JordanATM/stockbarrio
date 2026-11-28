@@ -30,7 +30,7 @@ export async function resumen() {
         ${movs.length ? `<div class="lista">${movs.map((m) => `
           <a class="fila simple" href="#/historial/${m.id}">
             <span>${TIPOS[m.tipo]} · ${esc(m.productos?.nombre)}</span>
-            <strong class="acento">${conSigno(efecto(m.tipo, m.cantidad))}</strong>
+            <strong class="acento">${conSigno(efecto(m.tipo, m.cantidad, m.signo))}</strong>
           </a>`).join('')}</div>` : '<p class="muted">Aún no hay movimientos.</p>'}
       </div>`,
   }
@@ -87,12 +87,20 @@ export async function productoForm({ id }) {
           <h2>Datos del producto</h2>
           <label>Nombre del producto<input name="nombre" required maxlength="80" value="${esc(p.nombre)}" /></label>
           <label>Stock mínimo<input name="minimo" inputmode="numeric" required value="${p.stock_minimo}" /></label>
-          ${nuevo ? `<label>Existencia inicial<input name="inicial" inputmode="numeric" required value="${p.stock_actual}" /></label>` : ''}
+          ${nuevo ? `
+          <label>Existencia inicial<input name="stock" inputmode="numeric" required value="0" /></label>
+          <label>Fecha de ingreso<input type="date" name="fecha" value="${hoy()}" max="${hoy()}" required /></label>`
+          : `
+          <label>Stock actual<input name="stock" inputmode="numeric" required value="${p.stock_actual}" /></label>
+          <label>Motivo del ajuste (opcional)<input name="nota" maxlength="200" placeholder="Solo si cambias el stock actual" /></label>`}
           <p class="error" data-error hidden></p>
-          <div class="botones"><button class="btn" type="submit">Guardar cambios</button><a class="btn sec" href="#/productos">Cancelar</a></div>
+          <div class="botones acciones"><button class="btn" type="submit">Guardar cambios</button><a class="btn sec" href="#/productos">Cancelar</a></div>
         </form>
-        ${nuevo ? '' : `<aside class="card info"><h2>Existencia actual</h2><div class="num">${p.stock_actual}</div>
-          <p class="muted">Solo lectura. Las existencias se corrigen en Movimientos.</p></aside>`}
+        <aside class="card info"><h2>${nuevo ? 'Existencia inicial' : 'Existencia actual'}</h2>
+          ${nuevo ? '' : `<div class="num">${p.stock_actual}</div>`}
+          <p class="muted">${nuevo
+            ? 'Si ingresas existencia inicial, se registra como una <strong>compra</strong> con la fecha de ingreso y aparece en el historial.'
+            : 'Si cambias el stock actual, se registra un <strong>«Ajuste de stock»</strong> con la diferencia y aparece en el historial.'}</p></aside>
       </div>`,
     bind(root, ctx) {
       root.querySelector('#f').addEventListener('submit', async (e) => {
@@ -101,14 +109,14 @@ export async function productoForm({ id }) {
         const nombre = String(f.get('nombre')).trim()
         const entero0 = (v) => (/^\d+$/.test(String(v).trim()) ? Number(v) : null)
         const minimo = entero0(f.get('minimo'))
-        const inicial = nuevo ? entero0(f.get('inicial')) : 0
+        const stock = entero0(f.get('stock'))
         if (!nombre) return mostrarError(root, 'Ingresa un nombre.')
         if (minimo === null) return mostrarError(root, 'El stock mínimo debe ser un entero igual o mayor que cero.')
-        if (inicial === null) return mostrarError(root, 'La existencia inicial debe ser un entero igual o mayor que cero.')
+        if (stock === null) return mostrarError(root, `${nuevo ? 'La existencia inicial' : 'El stock actual'} debe ser un entero igual o mayor que cero.`)
         const btn = e.target.querySelector('button'); btn.disabled = true
         try {
-          if (nuevo) await api.crearProducto({ nombre, stock_minimo: minimo, stock_actual: inicial })
-          else await api.editarProducto(id, { nombre, stock_minimo: minimo })
+          if (nuevo) await api.crearProducto({ nombre, stock_minimo: minimo, stock_actual: stock, fecha: f.get('fecha') || hoy() })
+          else await api.editarProducto(id, { nombre, stock_minimo: minimo, stock_actual: stock, nota: String(f.get('nota') || '') })
           ctx.aviso('Producto guardado.'); ctx.go('#/productos')
         } catch (err) { mostrarError(root, err.message); btn.disabled = false }
       })
@@ -140,13 +148,18 @@ export async function movimientoNuevo({ tipo }) {
           <h2>Registrar movimiento</h2>
           ${tabs(tipo)}
           ${lista.length ? `
-          <label>Producto<select name="producto">${lista.map((p) => `<option value="${p.id}">${esc(p.nombre)}</option>`).join('')}</select></label>
-          <label>Cantidad<input name="cantidad" inputmode="numeric" value="1" required /></label>
+          <div id="items"></div>
+          <label>Producto<select name="producto"><option value="">Seleccione un producto</option>${lista.map((p) => `<option value="${p.id}">${esc(p.nombre)}</option>`).join('')}</select></label>
+          <label>Cantidad<input name="cantidad" inputmode="numeric" placeholder="Ingrese la cantidad del producto" autocomplete="off" /></label>
           <label>Fecha<input type="date" name="fecha" value="${hoy()}" max="${hoy()}" required /></label>
           <label>Nota (opcional)<input name="nota" maxlength="200" /></label>
-          <p class="muted" id="ayuda"></p>
+          <p class="muted ayuda" id="ayuda"></p>
           <p class="error" data-error hidden></p>
-          <button class="btn" type="submit">Guardar ${tipo}</button>` : '<p class="muted">Primero crea un producto en <a href="#/productos/nuevo">Productos</a>.</p>'}
+          <div class="botones acciones">
+            <button type="button" class="btn sec" id="cancelar" hidden>Cancelar</button>
+            <button type="button" class="btn sec" id="otro">Otro producto +</button>
+            <button class="btn" type="submit" id="guardar">Guardar ${tipo}</button>
+          </div>` : '<p class="muted">Primero crea un producto en <a href="#/productos/nuevo">Productos</a>.</p>'}
         </form>
         <div>
           <aside class="card info"><h2>Vista previa del stock</h2><p id="pnombre" class="muted"></p><div id="prev"></div></aside>
@@ -154,27 +167,91 @@ export async function movimientoNuevo({ tipo }) {
       </div>`,
     bind(root, ctx) {
       const f = root.querySelector('#f'); if (!f.producto) return
-      const prev = root.querySelector('#prev'); const btn = f.querySelector('button')
+      const prev = root.querySelector('#prev'); const itemsEl = root.querySelector('#items')
+      const btnOtro = root.querySelector('#otro'); const btnCancelar = root.querySelector('#cancelar'); const btnGuardar = root.querySelector('#guardar')
+      const nombreDe = (id) => lista.find((x) => x.id === id)?.nombre ?? ''
+      let carrito = []     // [{ producto_id, cantidad }] ya agregados a esta operación
+      let editando = null  // índice del producto del carrito que se está editando
+
+      // Efecto pendiente en el stock de un producto por lo ya agregado (sin contar la línea en edición)
+      const pendiente = (pid) => carrito.reduce((a, it, i) => (it.producto_id === pid && i !== editando ? a + efecto(tipo, it.cantidad) : a), 0)
+      const limpiarBorrador = () => { f.producto.value = ''; f.cantidad.value = '' }
+
+      const pintarItems = () => {
+        itemsEl.innerHTML = carrito.length ? `
+          <div class="detalle"><h3>Detalle de la ${tipo}</h3>
+            ${carrito.map((it, i) => `
+            <div class="item ${editando === i ? 'editando' : ''}">
+              <span><strong>${esc(nombreDe(it.producto_id))}</strong> · cantidad ${it.cantidad}</span>
+              <span class="botones">
+                <button type="button" class="btn sec peq" data-act="editar" data-i="${i}" ${editando !== null ? 'disabled' : ''}>Editar</button>
+                <button type="button" class="btn sec peq" data-act="eliminar" data-i="${i}" ${editando !== null ? 'disabled' : ''}>Eliminar</button>
+              </span>
+            </div>`).join('')}
+          </div>` : ''
+        btnOtro.textContent = editando !== null ? 'Agregar' : 'Otro producto +'
+        btnCancelar.hidden = !(carrito.length || editando !== null)
+        btnCancelar.textContent = editando !== null ? 'Cancelar' : `Cancelar ${tipo}`
+      }
+
       const refrescar = () => {
         const p = lista.find((x) => x.id === f.producto.value)
         const q = entero(f.cantidad.value)
+        const ayuda = root.querySelector('#ayuda')
+        if (!p) {
+          root.querySelector('#pnombre').textContent = ''
+          prev.innerHTML = '<p class="muted">Seleccione un producto para ver su stock.</p>'; ayuda.textContent = ''; return
+        }
+        const antes = p.stock_actual + pendiente(p.id)
         root.querySelector('#pnombre').textContent = p.nombre
-        root.querySelector('#ayuda').textContent = q ? `La ${tipo} ${verbo} ${unidades(q)} del stock actual.` : ''
-        if (!q) { prev.innerHTML = vistaPrevia(p.stock_actual, p.stock_actual, 'Ingresa una cantidad entera mayor que cero.'); btn.disabled = true; return }
-        const despues = p.stock_actual + efecto(tipo, q)
-        prev.innerHTML = vistaPrevia(p.stock_actual, despues, despues < 0 ? 'Stock insuficiente para esta venta.' : 'Proyección de este movimiento.')
-        btn.disabled = despues < 0
+        ayuda.textContent = q ? `La ${tipo} ${verbo} ${unidades(q)} del stock actual.` : ''
+        if (!q) { prev.innerHTML = vistaPrevia(antes, antes, 'Ingresa una cantidad entera mayor que cero.'); return }
+        const despues = antes + efecto(tipo, q)
+        prev.innerHTML = vistaPrevia(antes, despues, despues < 0 ? 'Stock insuficiente para esta venta.' : 'Proyección de este movimiento.')
       }
-      f.addEventListener('input', refrescar); refrescar()
+
+      // Valida el producto/cantidad del formulario y lo agrega al carrito (o actualiza la línea en edición)
+      const agregarBorrador = () => {
+        const pid = f.producto.value; const q = entero(f.cantidad.value)
+        if (!pid) { mostrarError(root, 'Seleccione un producto.'); return false }
+        if (!q) { mostrarError(root, 'Ingrese una cantidad entera mayor que cero.'); return false }
+        const disponible = lista.find((x) => x.id === pid).stock_actual + pendiente(pid)
+        if (tipo === 'venta' && q > disponible) { mostrarError(root, `Stock insuficiente: hay ${unidades(disponible)} disponibles.`); return false }
+        mostrarError(root, '')
+        if (editando !== null) { carrito[editando] = { producto_id: pid, cantidad: q }; editando = null } else carrito.push({ producto_id: pid, cantidad: q })
+        limpiarBorrador(); pintarItems(); refrescar()
+        return true
+      }
+
+      f.addEventListener('input', () => { mostrarError(root, ''); refrescar() })
+      btnOtro.addEventListener('click', agregarBorrador)
+      btnCancelar.addEventListener('click', () => {
+        mostrarError(root, '')
+        if (editando !== null) { editando = null; limpiarBorrador() }
+        else if (confirm(`¿Anular la ${tipo}? Se perderán los productos agregados.`)) { carrito = []; limpiarBorrador() }
+        else return
+        pintarItems(); refrescar()
+      })
+      itemsEl.addEventListener('click', (e) => {
+        const b = e.target.closest('button[data-act]'); if (!b) return
+        const i = Number(b.dataset.i)
+        mostrarError(root, '')
+        if (b.dataset.act === 'eliminar') { carrito.splice(i, 1) }
+        else { editando = i; f.producto.value = carrito[i].producto_id; f.cantidad.value = carrito[i].cantidad }
+        pintarItems(); refrescar()
+      })
+      pintarItems(); refrescar()
+
       f.addEventListener('submit', async (e) => {
         e.preventDefault()
-        const q = entero(f.cantidad.value)
-        if (!q) return mostrarError(root, 'La cantidad debe ser un entero mayor que cero.')
-        btn.disabled = true
+        const borradorVacio = !f.producto.value && !f.cantidad.value.trim()
+        if (editando !== null || !borradorVacio) { if (!agregarBorrador()) return }
+        if (!carrito.length) return mostrarError(root, 'Seleccione un producto.')
+        btnGuardar.disabled = btnOtro.disabled = true
         try {
-          await api.registrarMovimiento({ producto_id: f.producto.value, tipo, cantidad: q, fecha: f.fecha.value, nota: f.nota.value })
-          ctx.aviso(`${TIPOS[tipo]} registrada.`); ctx.go('#/historial')
-        } catch (err) { mostrarError(root, err.message); btn.disabled = false }
+          await api.registrarMovimientos({ tipo, fecha: f.fecha.value || hoy(), nota: f.nota.value, items: carrito })
+          ctx.aviso(`${TIPOS[tipo]} registrada (${carrito.length} producto${carrito.length === 1 ? '' : 's'}).`); ctx.go('#/historial')
+        } catch (err) { mostrarError(root, err.message); btnGuardar.disabled = btnOtro.disabled = false }
       })
     },
   }
@@ -194,7 +271,7 @@ export async function historial() {
           ${movs.map((m) => `
           <div class="fila">
             <span><strong>${TIPOS[m.tipo]} · ${esc(m.productos?.nombre)}</strong><br>
-              <span class="${m.tipo === 'compra' ? 'acento' : 'ambar'}">${conSigno(efecto(m.tipo, m.cantidad))}</span>
+              <span class="${efecto(m.tipo, m.cantidad, m.signo) > 0 ? 'acento' : 'ambar'}">${conSigno(efecto(m.tipo, m.cantidad, m.signo))}</span>
               ${m.editado_at ? '<span class="chip">Editado</span>' : ''}</span>
             <span data-l="Fecha">${fmtFecha(m.fecha)}</span>
             <span class="botones"><a class="btn sec peq" href="#/historial/${m.id}">Ver</a>
@@ -215,7 +292,7 @@ export async function movimientoVer({ id }) {
       <div class="card">
         ${dato('Tipo', TIPOS[m.tipo])}
         ${dato('Producto', esc(m.productos?.nombre))}
-        ${dato('Cantidad', conSigno(efecto(m.tipo, m.cantidad)))}
+        ${dato('Cantidad', conSigno(efecto(m.tipo, m.cantidad, m.signo)))}
         ${dato('Fecha', fmtFecha(m.fecha))}
         ${dato('Nota', esc(m.nota) || '—')}
         ${dato('Registrado', fmtFechaHora(m.created_at))}
@@ -248,7 +325,7 @@ export async function movimientoEditar({ id }) {
       const refrescar = () => {
         const q = entero(f.cantidad.value)
         if (!q) { prev.innerHTML = vistaPrevia(stock, stock, 'Ingresa una cantidad entera mayor que cero.'); btn.disabled = true; return }
-        const despues = stock + efecto(m.tipo, q) - efecto(m.tipo, m.cantidad)
+        const despues = stock + efecto(m.tipo, q, m.signo) - efecto(m.tipo, m.cantidad, m.signo)
         prev.innerHTML = vistaPrevia(stock, despues, despues < 0 ? 'La edición dejaría el stock en negativo.' : 'Stock resultante tras la corrección.')
         btn.disabled = despues < 0
       }
@@ -295,7 +372,7 @@ export async function alertas() {
           const rows = await api.movimientosEnPeriodo(desde.value, hasta.value)
           const t = (tipo) => { const r = rows.filter((x) => x.tipo === tipo); return { n: r.length, u: r.reduce((a, x) => a + x.cantidad, 0) } }
           const fila = (nom, x) => `<div class="fila simple resumen"><span>${nom}</span><strong class="acento">${x.n}</strong><span class="muted">${unidades(x.u)}</span></div>`
-          out.innerHTML = fila('Compras registradas', t('compra')) + fila('Ventas registradas', t('venta'))
+          out.innerHTML = fila('Compras registradas', t('compra')) + fila('Ventas registradas', t('venta')) + fila('Ajustes registrados', t('ajuste'))
         } catch (err) { out.innerHTML = `<p class="error">${esc(err.message)}</p>` }
       }
       desde.addEventListener('change', cargar); hasta.addEventListener('change', cargar); cargar()

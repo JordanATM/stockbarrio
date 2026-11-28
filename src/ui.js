@@ -12,8 +12,10 @@ export const fmtFecha = (iso) => {
 export const fmtFechaHora = (iso) =>
   iso ? new Date(iso).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' }) : '—'
 
-export const TIPOS = { compra: 'Compra', venta: 'Venta' }
-export const efecto = (tipo, cantidad) => (tipo === 'compra' ? cantidad : -cantidad)
+export const TIPOS = { compra: 'Compra', venta: 'Venta', ajuste: 'Ajuste de stock' }
+// Efecto en el stock. En los ajustes el signo viene guardado en el movimiento.
+export const efecto = (tipo, cantidad, signo = 1) =>
+  tipo === 'compra' ? cantidad : tipo === 'venta' ? -cantidad : signo * cantidad
 export const unidades = (n) => `${n} ${Math.abs(n) === 1 ? 'unidad' : 'unidades'}`
 export const conSigno = (n) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${unidades(Math.abs(n))}`
 

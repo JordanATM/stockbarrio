@@ -16,6 +16,9 @@ a { color: var(--acc); text-decoration: none; }
 .side nav a { color: #fff; padding: 14px 16px; border-radius: 12px; }
 .side nav a.on { background: var(--accbg); color: var(--acc); font-weight: 700; }
 .salir { background: none; border: 0; color: inherit; cursor: pointer; font: inherit; text-align: left; padding: 8px 12px; opacity: .85; }
+.cuenta { border-top: 1px solid rgba(255,255,255,.18); padding-top: 12px; }
+.correo { display: block; font-size: .82rem; opacity: .85; padding: 0 12px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcuenta { min-width: 0; } .mcuenta .correo { padding: 2px 0 0; font-weight: 400; }
 .main { min-width: 0; }
 .top { background: #fff; padding: 24px 48px; border-bottom: 1px solid var(--line); }
 .mhead, .bottom { display: none; }
@@ -33,6 +36,12 @@ a { color: var(--acc); text-decoration: none; }
 .btn.sec { background: var(--accbg); color: var(--ink); } .btn.peq { padding: 6px 16px; min-height: 36px; }
 .btn[disabled] { opacity: .5; cursor: not-allowed; }
 .botones { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+.botones.acciones { margin-top: 24px; }
+.ayuda { min-height: 1.2em; margin-bottom: 8px; }
+.detalle { background: var(--accbg); border-radius: 12px; padding: 14px 16px; margin-bottom: 20px; }
+.detalle h3 { font-size: .95rem; margin-bottom: 8px; }
+.item { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin-top: 8px; }
+.item .botones { margin-top: 0; } .item.editando { border-color: var(--acc); box-shadow: 0 0 0 2px var(--accbg); }
 
 label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-size: .9rem; margin-bottom: 16px; }
 input, select { font: inherit; font-weight: 400; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); min-height: 44px; width: 100%; }
@@ -73,7 +82,7 @@ input:focus-visible, select:focus-visible, .btn:focus-visible, a:focus-visible, 
   .side { display: none; }
   .top { background: var(--navy); color: #fff; padding: 16px; border: 0; }
   .mhead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-  .mhead .salir { padding: 4px 0; }
+  .mhead .salir { padding: 4px 0; white-space: nowrap; margin-left: 12px; }
   .titulo { flex-direction: column; } .titulo h1 { font-size: 1.7rem; } .titulo p { color: #d3e0ea; font-size: .9rem; }
   .titulo .btn { width: 100%; margin-top: 8px; }
   #contenido { padding: 16px; gap: 16px; }

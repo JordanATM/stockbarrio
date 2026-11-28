@@ -48,26 +48,39 @@ function loginHtml(error = '') {
     e.preventDefault()
     const f = e.target; const btn = f.querySelector('button'); const err = f.querySelector('#err')
     btn.disabled = true; err.hidden = true
-    try { await api.iniciarSesion(f.email.value.trim(), f.password.value); await render() }
-    catch (ex) {
+    const email = f.email.value.trim()
+    const mostrar = (texto) => { err.textContent = texto; err.hidden = false; btn.disabled = false }
+    const BLOQUEADA = 'Cuenta bloqueada por intentos fallidos. Comuníquese con soporte para recuperar la contraseña.'
+    // Si la migración 04 aún no está aplicada, no se impide el ingreso por este motivo.
+    if (await api.loginBloqueado(email).catch(() => false)) return mostrar(BLOQUEADA)
+    try {
+      await api.iniciarSesion(email, f.password.value)
+      await api.loginOk().catch(() => {})
+      await render()
+    } catch (ex) {
       const m = ex.message || ''
-      err.textContent = /invalid login/i.test(m) ? 'Correo o contraseña incorrectos.'
-        : /not confirmed/i.test(m) ? 'La cuenta aún no está confirmada.'
-        : `No se pudo iniciar sesión: ${m}`
-      err.hidden = false; btn.disabled = false
+      if (/invalid login/i.test(m)) {
+        const fallos = await api.loginFallo(email).catch(() => 0)
+        mostrar(fallos >= api.MAX_INTENTOS ? BLOQUEADA
+          : `Correo o contraseña incorrectos.${fallos ? ` Intentos restantes: ${api.MAX_INTENTOS - fallos}.` : ''}`)
+      } else if (/not confirmed/i.test(m)) mostrar('La cuenta aún no está confirmada.')
+      else mostrar(`No se pudo iniciar sesión: ${m}`)
     }
   })
 }
 
-function layout(vista, aviso) {
+function layout(vista, aviso, email = '') {
   const nav = (movil) => NAV.map(([k, href, largo, corto]) =>
     `<a href="${href}" class="${vista.nav === k ? 'on' : ''}" ${vista.nav === k ? 'aria-current="page"' : ''}>${movil ? corto : largo}</a>`).join('')
   app.innerHTML = `
     <div class="shell">
       <aside class="side"><div><h1>Stock Barrio</h1><p>Control de existencias</p></div>
-        <nav>${nav(false)}</nav><button class="salir" id="salir">Cerrar sesión</button></aside>
+        <nav>${nav(false)}</nav>
+        <div class="cuenta"><span class="correo" title="${esc(email)}">${esc(email)}</span>
+          <button class="salir" id="salir">Cerrar sesión</button></div></aside>
       <div class="main">
-        <header class="top"><div class="mhead"><strong>Stock Barrio</strong><button class="salir" id="salir2">Salir</button></div>
+        <header class="top"><div class="mhead"><div class="mcuenta"><strong>Stock Barrio</strong><span class="correo">${esc(email)}</span></div>
+          <button class="salir" id="salir2">Cerrar sesión</button></div>
           <div class="titulo"><div><h1>${vista.titulo}</h1><p>${vista.sub || ''}</p></div>
           ${vista.accion ? `<a class="btn" href="${vista.accion.href}">${vista.accion.texto}</a>` : ''}</div></header>
         <main id="contenido">${aviso ? `<p class="aviso ${aviso.tipo}" role="status">${esc(aviso.texto)}</p>` : ''}${vista.html}</main>
@@ -91,10 +104,10 @@ async function render() {
     const vista = await ruta[1](hash.match(ruta[0]))
     if (mio !== n) return // llegó otra navegación mientras cargaba
     const aviso = avisoPendiente; avisoPendiente = null
-    layout(vista, aviso); window.scrollTo(0, 0)
+    layout(vista, aviso, sesion.user?.email); window.scrollTo(0, 0)
   } catch (err) {
     if (mio !== n) return
-    layout({ nav: '', titulo: 'No se pudo cargar', sub: '', html: `<div class="card"><p class="error">${esc(err.message)}</p><a class="btn sec" href="#/resumen">Ir al resumen</a></div>` })
+    layout({ nav: '', titulo: 'No se pudo cargar', sub: '', html: `<div class="card"><p class="error">${esc(err.message)}</p><a class="btn sec" href="#/resumen">Ir al resumen</a></div>` }, null, sesion.user?.email)
   }
 }
 

@@ -14,7 +14,12 @@ export const bajoMinimo = (p) =>
 // Sesión
 export const iniciarSesion = async (email, password) =>
   ok(await supabase.auth.signInWithPassword({ email, password }))
-export const cerrarSesion = () => supabase.auth.signOut()
+// Bloqueo tras 3 contraseñas incorrectas (ver supabase/migracion_04.sql)
+export const MAX_INTENTOS = 3
+export const loginBloqueado = async (email) => ok(await supabase.rpc('login_estado', { p_email: email }))
+export const loginFallo = async (email) => ok(await supabase.rpc('login_fallo', { p_email: email }))
+export const loginOk = async () => ok(await supabase.rpc('login_ok'))
+export const cerrarSesion =() => supabase.auth.signOut()
 export const obtenerSesion = async () => (await supabase.auth.getSession()).data.session
 
 // Productos
@@ -22,15 +27,24 @@ export const listarProductos = async () =>
   ok(await supabase.from('productos').select('*').eq('activo', true).order('nombre'))
 export const obtenerProducto = async (id) =>
   ok(await supabase.from('productos').select('*').eq('id', id).single())
-export const crearProducto = async ({ nombre, stock_minimo, stock_actual }) =>
-  ok(await supabase.from('productos').insert({ nombre, stock_minimo, stock_actual }).select().single())
-export const editarProducto = async (id, { nombre, stock_minimo }) =>
-  ok(await supabase.from('productos').update({ nombre, stock_minimo }).eq('id', id).select().single())
+export const crearProducto = async ({ nombre, stock_minimo, stock_actual, fecha }) =>
+  ok(await supabase.rpc('crear_producto', {
+    p_nombre: nombre, p_minimo: stock_minimo, p_stock: stock_actual, p_fecha: fecha,
+  }))
+export const editarProducto = async (id, { nombre, stock_minimo, stock_actual, nota }) =>
+  ok(await supabase.rpc('editar_producto', {
+    p_id: id, p_nombre: nombre, p_minimo: stock_minimo, p_stock: stock_actual, p_nota: nota,
+  }))
 
 // Movimientos
 export const registrarMovimiento = async ({ producto_id, tipo, cantidad, fecha, nota }) =>
   ok(await supabase.rpc('registrar_movimiento', {
     p_producto: producto_id, p_tipo: tipo, p_cantidad: cantidad, p_fecha: fecha, p_nota: nota,
+  }))
+// items: [{ producto_id, cantidad }]. Todo o nada: si una línea falla, no se guarda ninguna.
+export const registrarMovimientos = async ({ tipo, fecha, nota, items }) =>
+  ok(await supabase.rpc('registrar_movimientos', {
+    p_tipo: tipo, p_fecha: fecha, p_nota: nota, p_items: items,
   }))
 export const editarMovimiento = async (id, { cantidad, fecha, nota }) =>
   ok(await supabase.rpc('editar_movimiento', {
